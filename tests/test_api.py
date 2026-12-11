@@ -1,5 +1,7 @@
+import asyncio
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -172,3 +174,158 @@ def test_volatile_query_and_explicit_bypass_header(client, monkeypatch):
     assert resp2.status_code == 200
     assert resp2.headers.get("X-Cache") == "BYPASS"
     assert resp2.headers.get("X-Cache-Bypass-Reason") == "explicit_bypass"
+
+
+def test_cache_miss_then_hit_with_mocked_httpx(client, monkeypatch):
+    from scache.api import streaming
+
+    upstream_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal upstream_calls
+        upstream_calls += 1
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-mock",
+                "object": "chat.completion",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "Paris is the capital of France."}}],
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        streaming.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(transport=transport, **{k: v for k, v in kwargs.items() if k != "transport"}),
+    )
+
+    headers = {"X-Tenant-ID": "mock-httpx-nonstream"}
+    payload = {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "user", "content": "What is the capital city of France?"}],
+        "stream": False,
+    }
+
+    r1 = client.post("/v1/chat/completions", json=payload, headers=headers)
+    assert r1.status_code == 200
+    assert r1.headers.get("X-Cache") == "MISS"
+    assert r1.json()["choices"][0]["message"]["content"] == "Paris is the capital of France."
+
+    r2 = client.post("/v1/chat/completions", json=payload, headers=headers)
+    assert r2.status_code == 200
+    assert r2.headers.get("X-Cache") == "HIT"
+    assert r2.json()["choices"][0]["message"]["content"] == "Paris is the capital of France."
+    assert upstream_calls == 1
+
+
+def test_streaming_sse_miss_then_hit_with_mocked_httpx(client, monkeypatch):
+    from scache.api import streaming
+
+    upstream_calls = 0
+    sse_body = (
+        'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"world!"}}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal upstream_calls
+        upstream_calls += 1
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=sse_body.encode("utf-8"),
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        streaming.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(transport=transport, **{k: v for k, v in kwargs.items() if k != "transport"}),
+    )
+
+    headers = {"X-Tenant-ID": "mock-httpx-stream"}
+    payload = {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "user", "content": "Say hello world in streaming mode"}],
+        "stream": True,
+    }
+
+    with client.stream("POST", "/v1/chat/completions", json=payload, headers=headers) as r1:
+        assert r1.status_code == 200
+        assert r1.headers.get("X-Cache") == "MISS"
+        body1 = "".join(r1.iter_text())
+        assert "Hello " in body1
+        assert "world!" in body1
+        assert "data: [DONE]" in body1
+
+    with client.stream("POST", "/v1/chat/completions", json=payload, headers=headers) as r2:
+        assert r2.status_code == 200
+        assert r2.headers.get("X-Cache") == "HIT"
+        body2 = "".join(r2.iter_text())
+        assert "Hello world!" in body2
+        assert "data: [DONE]" in body2
+
+    assert upstream_calls == 1
+
+
+@pytest.mark.anyio
+async def test_single_flight_coalescing_with_asyncio_gather(monkeypatch):
+    from scache.api import routes
+    from scache.core import lock as lock_mod
+
+    class FakeLockRedis:
+        def __init__(self):
+            self._store: dict[str, str] = {}
+
+        async def set(self, key: str, value: str, nx: bool = False, ex: int | None = None):
+            if nx and key in self._store:
+                return False
+            self._store[key] = value
+            return True
+
+        async def get(self, key: str):
+            return self._store.get(key)
+
+        async def delete(self, key: str):
+            self._store.pop(key, None)
+
+    monkeypatch.setattr(lock_mod, "r", FakeLockRedis())
+
+    upstream_calls = 0
+
+    async def slow_upstream(request_payload, headers, prompt, elapsed_start, SemanticCache=None, tenant_id="default"):
+        nonlocal upstream_calls
+        upstream_calls += 1
+        await asyncio.sleep(0.15)
+        reply = "Coalesced single-flight answer."
+        if prompt and SemanticCache:
+            await SemanticCache.aupdate(prompt, reply, tenant_id=tenant_id)
+        return JSONResponse(
+            content={"choices": [{"index": 0, "message": {"role": "assistant", "content": reply}}]},
+            headers={"X-Cache": "MISS"},
+        )
+
+    monkeypatch.setattr(routes, "forward_non_streaming", slow_upstream)
+
+    payload = {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "user", "content": "Explain single-flight request coalescing."}],
+        "stream": False,
+    }
+    headers = {"X-Tenant-ID": "coalesce-tenant"}
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as async_client:
+        responses = await asyncio.gather(
+            *[async_client.post("/v1/chat/completions", json=payload, headers=headers) for _ in range(5)]
+        )
+
+    assert all(r.status_code == 200 for r in responses)
+    assert upstream_calls == 1
+    cache_headers = [r.headers.get("X-Cache") for r in responses]
+    assert cache_headers.count("MISS") == 1
+    assert cache_headers.count("HIT") == 4
