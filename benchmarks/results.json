@@ -2,156 +2,218 @@
     {
         "tau": 0.7,
         "chr": 0.9388,
-        "whr": 0.3776
+        "whr": 0.3776,
+        "chr_guardrail": 0.73,
+        "whr_guardrail": 0.2316
     },
     {
         "tau": 0.71,
         "chr": 0.9276,
-        "whr": 0.3596
+        "whr": 0.3596,
+        "chr_guardrail": 0.7244,
+        "whr_guardrail": 0.2212
     },
     {
         "tau": 0.72,
         "chr": 0.9144,
-        "whr": 0.3448
+        "whr": 0.3448,
+        "chr_guardrail": 0.7168,
+        "whr_guardrail": 0.2132
     },
     {
         "tau": 0.73,
         "chr": 0.9032,
-        "whr": 0.3284
+        "whr": 0.3284,
+        "chr_guardrail": 0.7112,
+        "whr_guardrail": 0.2024
     },
     {
         "tau": 0.74,
         "chr": 0.888,
-        "whr": 0.3132
+        "whr": 0.3132,
+        "chr_guardrail": 0.7016,
+        "whr_guardrail": 0.1944
     },
     {
         "tau": 0.75,
         "chr": 0.8744,
-        "whr": 0.2968
+        "whr": 0.2968,
+        "chr_guardrail": 0.6916,
+        "whr_guardrail": 0.1836
     },
     {
         "tau": 0.76,
         "chr": 0.8572,
-        "whr": 0.276
+        "whr": 0.276,
+        "chr_guardrail": 0.6812,
+        "whr_guardrail": 0.1712
     },
     {
         "tau": 0.77,
         "chr": 0.8364,
-        "whr": 0.264
+        "whr": 0.264,
+        "chr_guardrail": 0.668,
+        "whr_guardrail": 0.1636
     },
     {
         "tau": 0.78,
         "chr": 0.8172,
-        "whr": 0.2512
+        "whr": 0.2512,
+        "chr_guardrail": 0.6556,
+        "whr_guardrail": 0.1556
     },
     {
         "tau": 0.79,
         "chr": 0.7996,
-        "whr": 0.236
+        "whr": 0.236,
+        "chr_guardrail": 0.6428,
+        "whr_guardrail": 0.1472
     },
     {
         "tau": 0.8,
         "chr": 0.776,
-        "whr": 0.2176
+        "whr": 0.2176,
+        "chr_guardrail": 0.6308,
+        "whr_guardrail": 0.136
     },
     {
         "tau": 0.81,
         "chr": 0.7512,
-        "whr": 0.2
+        "whr": 0.2,
+        "chr_guardrail": 0.6148,
+        "whr_guardrail": 0.126
     },
     {
         "tau": 0.82,
         "chr": 0.7228,
-        "whr": 0.1808
+        "whr": 0.1808,
+        "chr_guardrail": 0.5968,
+        "whr_guardrail": 0.1148
     },
     {
         "tau": 0.83,
         "chr": 0.692,
-        "whr": 0.1624
+        "whr": 0.1624,
+        "chr_guardrail": 0.5752,
+        "whr_guardrail": 0.1028
     },
     {
         "tau": 0.84,
         "chr": 0.656,
-        "whr": 0.15
+        "whr": 0.15,
+        "chr_guardrail": 0.5484,
+        "whr_guardrail": 0.096
     },
     {
         "tau": 0.85,
         "chr": 0.6204,
-        "whr": 0.1312
+        "whr": 0.1312,
+        "chr_guardrail": 0.5232,
+        "whr_guardrail": 0.0836
     },
     {
         "tau": 0.86,
         "chr": 0.5948,
-        "whr": 0.1156
+        "whr": 0.1156,
+        "chr_guardrail": 0.5056,
+        "whr_guardrail": 0.072
     },
     {
         "tau": 0.87,
         "chr": 0.5572,
-        "whr": 0.1032
+        "whr": 0.1032,
+        "chr_guardrail": 0.4772,
+        "whr_guardrail": 0.0644
     },
     {
         "tau": 0.88,
         "chr": 0.518,
-        "whr": 0.0884
+        "whr": 0.0884,
+        "chr_guardrail": 0.4496,
+        "whr_guardrail": 0.0564
     },
     {
         "tau": 0.89,
         "chr": 0.4824,
-        "whr": 0.0764
+        "whr": 0.0764,
+        "chr_guardrail": 0.4196,
+        "whr_guardrail": 0.0476
     },
     {
         "tau": 0.9,
         "chr": 0.4408,
-        "whr": 0.0648
+        "whr": 0.0648,
+        "chr_guardrail": 0.3876,
+        "whr_guardrail": 0.0388
     },
     {
         "tau": 0.91,
         "chr": 0.394,
-        "whr": 0.054
+        "whr": 0.054,
+        "chr_guardrail": 0.35,
+        "whr_guardrail": 0.0328
     },
     {
         "tau": 0.92,
         "chr": 0.3496,
-        "whr": 0.044
+        "whr": 0.044,
+        "chr_guardrail": 0.3152,
+        "whr_guardrail": 0.0264
     },
     {
         "tau": 0.93,
         "chr": 0.3,
-        "whr": 0.0328
+        "whr": 0.0328,
+        "chr_guardrail": 0.2708,
+        "whr_guardrail": 0.0196
     },
     {
         "tau": 0.94,
         "chr": 0.2576,
-        "whr": 0.022
+        "whr": 0.022,
+        "chr_guardrail": 0.2352,
+        "whr_guardrail": 0.0144
     },
     {
         "tau": 0.95,
         "chr": 0.2172,
-        "whr": 0.0164
+        "whr": 0.0164,
+        "chr_guardrail": 0.1988,
+        "whr_guardrail": 0.01
     },
     {
         "tau": 0.96,
         "chr": 0.1736,
-        "whr": 0.0104
+        "whr": 0.0104,
+        "chr_guardrail": 0.1604,
+        "whr_guardrail": 0.0056
     },
     {
         "tau": 0.97,
         "chr": 0.1272,
-        "whr": 0.0084
+        "whr": 0.0084,
+        "chr_guardrail": 0.1188,
+        "whr_guardrail": 0.0044
     },
     {
         "tau": 0.98,
         "chr": 0.0808,
-        "whr": 0.0048
+        "whr": 0.0048,
+        "chr_guardrail": 0.0756,
+        "whr_guardrail": 0.0028
     },
     {
         "tau": 0.99,
         "chr": 0.0384,
-        "whr": 0.0024
+        "whr": 0.0024,
+        "chr_guardrail": 0.0364,
+        "whr_guardrail": 0.0016
     },
     {
         "tau": 1.0,
         "chr": 0.0,
-        "whr": 0.0
+        "whr": 0.0,
+        "chr_guardrail": 0.0,
+        "whr_guardrail": 0.0
     }
 ]

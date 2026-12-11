@@ -4,6 +4,7 @@ import numpy as np
 
 from benchmarks.dataset import load_balanced_qqp
 from scache.core.embedding import encoded
+from scache.core.guardrail import EntityGuardrail
 
 
 def compute_pair_similarities(pairs: list[tuple[str, str]]) -> np.ndarray:
@@ -19,16 +20,34 @@ def compute_pair_similarities(pairs: list[tuple[str, str]]) -> np.ndarray:
     return np.clip(similarities, -1.0, 1.0)
 
 
-def sweep_thresholds(duplicate_sims: np.ndarray, non_duplicate_sims: np.ndarray) -> list[dict]:
+def compute_guardrail_flags(pairs: list[tuple[str, str]], guardrail: EntityGuardrail) -> np.ndarray:
+    """
+    Evaluate EntityGuardrail.verify(q1, q2) for each pair.
+    """
+    return np.array([guardrail.verify(q1, q2) for q1, q2 in pairs], dtype=bool)
+
+
+def sweep_thresholds(
+    duplicate_sims: np.ndarray,
+    non_duplicate_sims: np.ndarray,
+    dup_guardrail: np.ndarray | None = None,
+    non_dup_guardrail: np.ndarray | None = None,
+) -> list[dict]:
     results = []
     for tau in np.arange(0.70, 1.00, 0.01): #python range only accepts integer values
         chr_tau = float(np.mean(duplicate_sims >= tau)) # cache hit rate, float coverts numpy.float64 to python float
         whr_tau = float(np.mean(non_duplicate_sims >= tau)) # wrong hit rate, a wrong hit (false acceptance) occurs when two non-duplicate questions score ≥ τ, tricking the cache into returning a wrong answer.
-        results.append({
-            "tau": round(float(tau), 2), 
+        row = {
+            "tau": round(float(tau), 2),
             "chr": round(chr_tau, 4),
             "whr": round(whr_tau, 4),
-            })
+        }
+        if dup_guardrail is not None and non_dup_guardrail is not None:
+            chr_g = float(np.mean((duplicate_sims >= tau) & dup_guardrail))
+            whr_g = float(np.mean((non_duplicate_sims >= tau) & non_dup_guardrail))
+            row["chr_guardrail"] = round(chr_g, 4)
+            row["whr_guardrail"] = round(whr_g, 4)
+        results.append(row)
 
     return results
 
@@ -48,7 +67,11 @@ def run_evaluation() -> None:
     dup_sim = compute_pair_similarities(dup)
     non_dup_sim = compute_pair_similarities(non_dup)
 
-    sweep_data = sweep_thresholds(dup_sim, non_dup_sim)
+    guardrail = EntityGuardrail()
+    dup_guard = compute_guardrail_flags(dup, guardrail)
+    non_dup_guard = compute_guardrail_flags(non_dup, guardrail)
+
+    sweep_data = sweep_thresholds(dup_sim, non_dup_sim, dup_guard, non_dup_guard)
 
     with open("benchmarks/results.json", "w") as file:
         json.dump(sweep_data, file, indent=4)
@@ -58,9 +81,11 @@ def run_evaluation() -> None:
     print("summary table showing tau from 0.70 to 0.99")
     print("=" * 80)
     print("\n")
-    print("|     tau     |     chr     |     whr     |")
+    print("|     tau     |     chr     |     whr     |  chr_guard  |  whr_guard  |")
     for row in sweep_data:
-        print(f"|     {row["tau"]}     |     {row["chr"]}     |     {row["whr"]}     |")
+        print(
+            f"|     {row['tau']}     |     {row['chr']}     |     {row['whr']}     |   {row['chr_guardrail']}   |   {row['whr_guardrail']}   |"
+        )
 
     print(f"selected threshold value: {selected_threshold}")
 

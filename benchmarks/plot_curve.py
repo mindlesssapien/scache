@@ -21,11 +21,14 @@ def plot_operating_curve():
     taus = [row["tau"] for row in data]
     chrs = [row["chr"] * 100 for row in data]  # Convert to percentage
     whrs = [row["whr"] * 100 for row in data]  # Convert to percentage
+    has_guardrail = "chr_guardrail" in data[0] and "whr_guardrail" in data[0]
+    chrs_g = [row["chr_guardrail"] * 100 for row in data] if has_guardrail else None
+    whrs_g = [row["whr_guardrail"] * 100 for row in data] if has_guardrail else None
 
     # Create figure with 2 subplots
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
     fig.suptitle(
-        "Semantic Cache Threshold Evaluation (MiniLM-L6-v2 on QQP)",
+        "Semantic Cache Threshold Evaluation (MiniLM-L6-v2 on QQP: Baseline vs. EntityGuardrail)",
         fontsize=14,
         fontweight="bold",
     )
@@ -33,7 +36,18 @@ def plot_operating_curve():
     # -------------------------------------------------------------
     # Subplot 1: Operating Characteristic Curve (WHR vs CHR)
     # -------------------------------------------------------------
-    ax1.plot(whrs, chrs, color="#1f77b4", linewidth=2.5, marker="o", markersize=4, label="Operating Curve")
+    ax1.plot(whrs, chrs, color="#1f77b4", linewidth=2.5, marker="o", markersize=4, label="Baseline (No Guardrail)")
+    if has_guardrail:
+        ax1.plot(
+            whrs_g,
+            chrs_g,
+            color="#9467bd",
+            linewidth=2.5,
+            linestyle="-",
+            marker="D",
+            markersize=4,
+            label="With EntityGuardrail",
+        )
     ax1.axvline(1.0, color="#d62728", linestyle="--", alpha=0.8, label="Target Budget (WHR = 1.0%)")
     ax1.axvspan(0, 1.0, color="#2ca02c", alpha=0.1, label="Safe Operating Zone (WHR ≤ 1%)")
 
@@ -71,8 +85,29 @@ def plot_operating_curve():
     # -------------------------------------------------------------
     # Subplot 2: Metric Sensitivity vs Threshold (tau)
     # -------------------------------------------------------------
-    ax2.plot(taus, chrs, color="#2ca02c", linewidth=2, marker="s", markersize=3.5, label="Cache Hit Rate (CHR %)")
-    ax2.plot(taus, whrs, color="#d62728", linewidth=2, marker="^", markersize=3.5, label="Wrong-Hit Rate (WHR %)")
+    ax2.plot(taus, chrs, color="#2ca02c", linewidth=2, marker="s", markersize=3.5, label="CHR % (Baseline)")
+    ax2.plot(taus, whrs, color="#d62728", linewidth=2, marker="^", markersize=3.5, label="WHR % (Baseline)")
+    if has_guardrail:
+        ax2.plot(
+            taus,
+            chrs_g,
+            color="#17becf",
+            linewidth=2,
+            linestyle="--",
+            marker="s",
+            markersize=3,
+            label="CHR % (EntityGuardrail)",
+        )
+        ax2.plot(
+            taus,
+            whrs_g,
+            color="#ff7f0e",
+            linewidth=2,
+            linestyle="--",
+            marker="^",
+            markersize=3,
+            label="WHR % (EntityGuardrail)",
+        )
 
     # Mark the operational threshold
     ax2.axvline(0.97, color="#1f77b4", linestyle="--", linewidth=1.5, label="Selected tau = 0.97")
