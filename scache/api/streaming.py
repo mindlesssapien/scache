@@ -32,8 +32,8 @@ async def forward_non_streaming(
     if upstream_resp.status_code == 200:
         choices = data.get("choices", [])
         if choices:
-            assistant_reply = choices[0]["message"]["content"]
-            if prompt and SemanticCache:
+            assistant_reply = choices[0].get("message", {}).get("content")
+            if prompt and assistant_reply and SemanticCache:
                 if hasattr(SemanticCache, "aupdate"):
                     await SemanticCache.aupdate(prompt, assistant_reply, tenant_id=tenant_id)
                 else:
@@ -79,14 +79,15 @@ async def stream_upstream_and_cache(
                         try:
                             chunk = json.loads(raw_line[6:])
                             delta = chunk.get("choices", [{}])[0].get("delta", {})
-                            if "content" in delta:
-                                accumulated_content.append(delta["content"])
+                            content_piece = delta.get("content")
+                            if isinstance(content_piece, str) and content_piece:
+                                accumulated_content.append(content_piece)
                         except json.JSONDecodeError:
                             pass
 
         # Stream is complete! Write full accumulated response to cache
         full_text = "".join(accumulated_content)
-        if full_text and SemanticCache:
+        if prompt and full_text and SemanticCache:
             if hasattr(SemanticCache, "aupdate"):
                 await SemanticCache.aupdate(prompt, full_text, tenant_id=tenant_id)
             else:

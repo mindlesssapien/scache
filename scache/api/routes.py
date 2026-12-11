@@ -1,3 +1,4 @@
+import re
 import time
 import uuid
 
@@ -23,9 +24,23 @@ from scache.core.lock import (
 router = APIRouter()
 scache = SemanticCache()
 
+_VOLATILE_QUERY_PATTERN = re.compile(
+    r"\b("
+    r"price|prices|pricing|cost|weather|forecast|temperature|"
+    r"stock|stocks|share price|crypto|bitcoin|exchange rate|"
+    r"news|headline|headlines|score|scores|"
+    r"today|tonight|right now|currently|latest|live"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 class ChatMessage(BaseModel):
-    role : str #Annotated[Literal["user", "system", "assistant"], Field(..., description="role indicator")]
-    content: str
+    model_config = ConfigDict(extra="allow")
+
+    role: str
+    content: str | list | None = None
+
 
 class ChatCompletionRequest(BaseModel):
     model_config = ConfigDict(extra="allow") #allows extra fields from openAI sdk rather than showing 422 error
@@ -36,15 +51,64 @@ class ChatCompletionRequest(BaseModel):
     temperature: float | None = None # the = None makes this truly optional parameter to fill otherwise it will be required and would later raise errors
     max_tokens: int | None = None
 
-
     def get_last_user_prompt(self) -> str | None:
         """
-            traverse the messages in reverse to get 
-            latest message from user.
+        Return the latest plain-text user message, or None if missing/non-text.
         """
         for message in reversed(self.messages):
             if message.role == "user":
-                return message.content.strip()
+                if isinstance(message.content, str):
+                    stripped = message.content.strip()
+                    return stripped or None
+                return None
+        return None
+
+    def has_tools(self) -> bool:
+        """
+        Detect whether the request defines tools/functions or includes tool messages/calls.
+        """
+        extra = self.model_extra or {}
+        if extra.get("tools") or extra.get("functions"):
+            return True
+        tool_choice = extra.get("tool_choice")
+        if tool_choice and tool_choice != "none":
+            return True
+        function_call = extra.get("function_call")
+        if function_call and function_call != "none":
+            return True
+
+        for msg in self.messages:
+            if msg.role in ("tool", "function"):
+                return True
+            msg_extra = msg.model_extra or {}
+            if msg_extra.get("tool_calls") or msg_extra.get("function_call"):
+                return True
+        return False
+
+    def is_multi_turn(self) -> bool:
+        """
+        A request is single-turn only when there is exactly one non-system message
+        and its role is 'user'. Any prior assistant/user/tool turns count as multi-turn.
+        """
+        non_system = [m for m in self.messages if m.role not in ("system", "developer")]
+        return not (len(non_system) == 1 and non_system[0].role == "user")
+
+    def get_cache_bypass_reason(self, explicit_bypass: bool = False) -> str | None:
+        """
+        Return a short reason string if the request must bypass the semantic cache,
+        or None if it is safe to cache.
+        """
+        if explicit_bypass:
+            return "explicit_bypass"
+        if self.has_tools():
+            return "tools"
+        if self.is_multi_turn():
+            return "multi_turn"
+        prompt = self.get_last_user_prompt()
+        if not prompt:
+            return "empty_or_non_text_prompt"
+        if _VOLATILE_QUERY_PATTERN.search(prompt):
+            return "volatile_query"
         return None
 
 
@@ -85,19 +149,37 @@ async def chat_completions(
     x_tenant_id: str = Header(default="default", alias="X-Tenant-ID"),
     x_cache_threshold: float | None = Header(default=None, alias="X-Cache-Threshold"),
     x_cache_ttl: float | None = Header(default=None, alias="X-Cache-TTL"),
+    x_cache_bypass: bool = Header(default=False, alias="X-Cache-Bypass"),
 ):
     start_time = time.perf_counter()
-    prompt = request.get_last_user_prompt()
-
     headers = {}
     if UPSTREAM_API_KEY:
         headers["Authorization"] = f"Bearer {UPSTREAM_API_KEY}"
 
-    if not prompt:
+    bypass_reason = request.get_cache_bypass_reason(explicit_bypass=x_cache_bypass)
+    if bypass_reason is not None:
         payload = request.model_dump(exclude_none=True)
-        return await forward_non_streaming(
-            payload, headers, prompt="", elapsed_start=start_time, SemanticCache=scache, tenant_id=x_tenant_id
+        if request.stream:
+            return StreamingResponse(
+                stream_upstream_and_cache(
+                    payload,
+                    headers,
+                    prompt="",
+                    SemanticCache=None,
+                    lock_info=None,
+                    tenant_id=x_tenant_id,
+                ),
+                media_type="text/event-stream",
+                headers={"X-Cache": "BYPASS", "X-Cache-Bypass-Reason": bypass_reason},
+            )
+        resp = await forward_non_streaming(
+            payload, headers, prompt="", elapsed_start=start_time, SemanticCache=None, tenant_id=x_tenant_id
         )
+        resp.headers["X-Cache"] = "BYPASS"
+        resp.headers["X-Cache-Bypass-Reason"] = bypass_reason
+        return resp
+
+    prompt = request.get_last_user_prompt()
 
     cached = await scache.alookup(prompt, tenant_id=x_tenant_id, threshold=x_cache_threshold, ttl=x_cache_ttl)
     if cached is None:
