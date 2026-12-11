@@ -58,6 +58,8 @@ class FakeAsyncRedis:
     def __init__(self) -> None:
         self.hashes: dict[str, dict[bytes, bytes]] = {}
         self.expirations: dict[str, int] = {}
+        self.expire_calls: list[tuple[str, int]] = []
+        self.deleted: list[str] = []
         self._ft = FakeFT(self.hashes)
 
     def ft(self, index_name: str) -> FakeFT:
@@ -69,7 +71,13 @@ class FakeAsyncRedis:
 
     async def expire(self, key: str, seconds: int) -> bool:
         self.expirations[key] = seconds
+        self.expire_calls.append((key, seconds))
         return True
+
+    async def delete(self, key: str) -> int:
+        self.deleted.append(key)
+        self.hashes.pop(key, None)
+        return 1
 
 
 @pytest.mark.anyio
@@ -123,6 +131,29 @@ async def test_redis_store_with_semantic_cache_and_guardrail(monkeypatch):
     # Swapped entity must be blocked by EntityGuardrail even if cosine similarity is high
     miss = await cache.alookup("What is the capital of Germany?", tenant_id="t1")
     assert miss is None
+
+
+@pytest.mark.anyio
+async def test_redis_store_sliding_ttl_touches_only_on_confirmed_hit(monkeypatch):
+    fake_redis = FakeAsyncRedis()
+    monkeypatch.setattr("scache.storage.redis_store.redis.from_url", lambda *a, **kw: fake_redis)
+
+    store = RedisStore()
+    cache = SemanticCache(threshold=0.85, ttl=120.0, store=store, sliding_ttl=True)
+
+    await cache.aupdate("What is the capital of France?", "Paris.", tenant_id="t1")
+    # 1 expire call from aupdate()
+    assert len(fake_redis.expire_calls) == 1
+
+    # Guardrail-rejected query must NOT call expire()
+    assert await cache.alookup("What is the capital of Germany?", tenant_id="t1") is None
+    assert len(fake_redis.expire_calls) == 1
+
+    # Confirmed hit MUST refresh TTL via expire()
+    hit = await cache.alookup("Which city is France's capital?", tenant_id="t1")
+    assert hit is not None and hit[0] == "Paris."
+    assert len(fake_redis.expire_calls) == 2
+    assert fake_redis.expire_calls[-1][1] == 120
 
 
 @pytest.mark.anyio

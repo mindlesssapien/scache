@@ -113,3 +113,52 @@ def test_async_alookup_and_aupdate():
         assert res[0] == response
 
     asyncio.run(_run())
+
+
+def test_sliding_ttl_refreshes_on_hit():
+    """With sliding_ttl=True, each confirmed hit extends the entry's lifetime."""
+    cache = SemanticCache(ttl=0.25, sliding_ttl=True)
+    cache.update("Explain sliding TTL", "Expiration resets on access.")
+
+    time.sleep(0.15)
+    # Hit at 0.15s -> resets last_accessed_at
+    assert cache.lookup("Explain sliding TTL") is not None
+
+    time.sleep(0.15)
+    # Total elapsed is 0.30s > 0.25s, but only 0.15s since last hit -> still HIT
+    assert cache.lookup("Explain sliding TTL") is not None
+
+    time.sleep(0.30)
+    # No hits for 0.30s > 0.25s -> expired
+    assert cache.lookup("Explain sliding TTL") is None
+
+
+def test_sliding_ttl_does_not_refresh_on_guardrail_reject():
+    """A lookup rejected by EntityGuardrail must NOT refresh the cached entry's TTL."""
+    cache = SemanticCache(ttl=0.25, sliding_ttl=True)
+    cache.update("What is the capital of France?", "Paris")
+
+    time.sleep(0.15)
+    # Swapped entity is rejected by EntityGuardrail -> must not call touch()
+    assert cache.lookup("What is the capital of Germany?") is None
+
+    time.sleep(0.15)
+    # Total elapsed 0.30s > 0.25s since creation -> should now be expired
+    assert cache.lookup("What is the capital of France?") is None
+
+
+def test_sliding_ttl_respects_max_ttl():
+    """max_ttl caps total entry lifetime even if sliding hits keep refreshing it."""
+    cache = SemanticCache(ttl=0.20, sliding_ttl=True, max_ttl=0.35)
+    cache.update("Explain max TTL", "Caps sliding expiration.")
+
+    time.sleep(0.12)
+    assert cache.lookup("Explain max TTL") is not None
+
+    time.sleep(0.12)
+    # 0.24s > ttl (0.20s), < max_ttl (0.35s) -> still alive due to sliding hit
+    assert cache.lookup("Explain max TTL") is not None
+
+    time.sleep(0.15)
+    # 0.39s > max_ttl (0.35s) -> expired despite recent hit
+    assert cache.lookup("Explain max TTL") is None

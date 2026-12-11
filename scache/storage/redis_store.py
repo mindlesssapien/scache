@@ -103,6 +103,8 @@ class RedisStore(BaseVectorStore):
         top_k: int = 1,
         tenant_id: str = "default",
         ttl: float | None = None,
+        sliding_ttl: bool = False,
+        max_ttl: float | None = None,
     ) -> tuple[float, dict] | None:
         """
         Executes a pre-filtered KNN search within the specified tenant's partition.
@@ -148,7 +150,12 @@ class RedisStore(BaseVectorStore):
             else getattr(top_doc, "created_at", 0)
         )
 
+        if max_ttl is not None and (time.time() - created_at) > max_ttl:
+            await self.client.delete(top_doc.id)
+            return None
+
         metadata = {
+            "id": top_doc.id,
             "prompt": prompt_text,
             "response": response_text,
             "created_at": created_at,
@@ -156,3 +163,8 @@ class RedisStore(BaseVectorStore):
         }
 
         return (similarity, metadata)
+
+    async def touch(self, doc_id: str, ttl: float | None = None) -> None:
+        """Reset Redis key expiration for sliding TTL on a confirmed cache hit."""
+        if doc_id and ttl is not None and ttl > 0:
+            await self.client.expire(doc_id, max(1, int(ttl)))

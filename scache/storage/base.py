@@ -30,8 +30,16 @@ class BaseVectorStore(ABC):
         top_k: int = 1,
         tenant_id: str = "default",
         ttl: float | None = None,
+        sliding_ttl: bool = False,
+        max_ttl: float | None = None,
     ) -> tuple[float, dict] | None:
         """
         Search for nearest vector match.
         Returns (similarity_score, metadata_dict) or None if no match.
         """
+
+    def touch(self, doc_id: Any, ttl: float | None = None) -> Any:
+        """
+        Refresh expiration for a confirmed cache hit (used when sliding_ttl=True).
+        """
+        return None

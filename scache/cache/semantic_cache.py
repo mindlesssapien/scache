@@ -1,4 +1,5 @@
 import inspect
+import time
 
 from scache.core.embedding import encoded
 from scache.core.guardrail import EntityGuardrail
@@ -18,9 +19,13 @@ class SemanticCache:
         ttl: float | None = 86400.0,
         store: BaseVectorStore | None = None,
         guardrail = None,
+        sliding_ttl: bool = False,
+        max_ttl: float | None = None,
     ) -> None:
         self.threshold = threshold
         self.ttl = ttl
+        self.sliding_ttl = sliding_ttl
+        self.max_ttl = max_ttl
         self.guardrail = guardrail if guardrail is not None else EntityGuardrail()
         # If a custom store (e.g. RedisStore) is provided, use it across all tenants
         self.custom_store = store
@@ -39,9 +44,9 @@ class SemanticCache:
         """Convenience property for accessing the default tenant store."""
         return self._get_store("default")
 
-    def _process_search_result(
+    def _evaluate_search_result(
         self, prompt: str, data: tuple | None, effective_threshold: float
-    ) -> tuple[str, float] | None:
+    ) -> tuple[str, float, dict] | None:
         if data is not None:
             score, metadata = data
             if score >= effective_threshold:
@@ -49,8 +54,28 @@ class SemanticCache:
                     cached_prompt = metadata.get("prompt", "")
                     if not self.guardrail.verify(prompt, cached_prompt):
                         return None
-                return metadata["response"], score
+                return metadata["response"], score, metadata
         return None
+
+    def _process_search_result(
+        self, prompt: str, data: tuple | None, effective_threshold: float
+    ) -> tuple[str, float] | None:
+        evaluated = self._evaluate_search_result(prompt, data, effective_threshold)
+        if evaluated is None:
+            return None
+        response, score, _ = evaluated
+        return response, score
+
+    def _compute_refresh_ttl(self, metadata: dict, effective_ttl: float | None) -> float | None:
+        if not self.sliding_ttl or effective_ttl is None:
+            return None
+        if self.max_ttl is None:
+            return effective_ttl
+        created_at = metadata.get("created_at", time.time())
+        remaining = self.max_ttl - (time.time() - created_at)
+        if remaining <= 0:
+            return None
+        return min(effective_ttl, remaining)
 
     def lookup(
         self,
@@ -67,12 +92,29 @@ class SemanticCache:
         store = self._get_store(tenant_id)
 
         prompt_embedding = encoded(prompt)
-        data = store.search(prompt_embedding, tenant_id=tenant_id, ttl=effective_ttl)
+        data = store.search(
+            prompt_embedding,
+            tenant_id=tenant_id,
+            ttl=effective_ttl,
+            sliding_ttl=self.sliding_ttl,
+            max_ttl=self.max_ttl,
+        )
         if inspect.isawaitable(data):
             raise RuntimeError(
                 "Async store (RedisStore) detected. Please call 'await cache.alookup(...)' instead."
             )
-        return self._process_search_result(prompt, data, effective_threshold)
+        evaluated = self._evaluate_search_result(prompt, data, effective_threshold)
+        if evaluated is None:
+            return None
+        response, score, metadata = evaluated
+        refresh_ttl = self._compute_refresh_ttl(metadata, effective_ttl)
+        if refresh_ttl is not None and "id" in metadata:
+            res = store.touch(metadata["id"], ttl=refresh_ttl)
+            if inspect.isawaitable(res):
+                raise RuntimeError(
+                    "Async store (RedisStore) detected. Please call 'await cache.alookup(...)' instead."
+                )
+        return response, score
 
     async def alookup(
         self,
@@ -89,10 +131,25 @@ class SemanticCache:
         store = self._get_store(tenant_id)
 
         prompt_embedding = encoded(prompt)
-        data = store.search(prompt_embedding, tenant_id=tenant_id, ttl=effective_ttl)
+        data = store.search(
+            prompt_embedding,
+            tenant_id=tenant_id,
+            ttl=effective_ttl,
+            sliding_ttl=self.sliding_ttl,
+            max_ttl=self.max_ttl,
+        )
         if inspect.isawaitable(data):
             data = await data
-        return self._process_search_result(prompt, data, effective_threshold)
+        evaluated = self._evaluate_search_result(prompt, data, effective_threshold)
+        if evaluated is None:
+            return None
+        response, score, metadata = evaluated
+        refresh_ttl = self._compute_refresh_ttl(metadata, effective_ttl)
+        if refresh_ttl is not None and "id" in metadata:
+            res = store.touch(metadata["id"], ttl=refresh_ttl)
+            if inspect.isawaitable(res):
+                await res
+        return response, score
 
     def update(self, prompt: str, response: str, tenant_id: str = "default") -> None:
         """
